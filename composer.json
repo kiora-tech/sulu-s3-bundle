@@ -1,5 +1,5 @@
 {
-    "name": "kiora-tech/sulu-s3-bundle",
+    "name": "kiora/sulu-s3-bundle",
     "description": "S3 storage integration for Sulu CMS with Garage compatibility (S3 without ACL support)",
     "type": "symfony-bundle",
     "license": "MIT",
