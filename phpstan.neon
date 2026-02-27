@@ -1,0 +1,8 @@
+parameters:
+    level: 9
+    paths:
+        - src
+    ignoreErrors:
+        # Sulu internal types are not always well-typed
+        - '#Method .+::getFilePath\(\) invoked with 1 parameter, 0 required\.#'
+    treatPhpDocTypesAsCertain: false

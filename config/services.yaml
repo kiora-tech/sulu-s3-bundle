@@ -1,0 +1,24 @@
+services:
+    _defaults:
+        autowire: true
+        autoconfigure: true
+
+    # Storage components are registered via compiler passes
+    # This file provides service definitions for optional/utility services
+
+    KioraTech\SuluS3Bundle\Storage\NoAclVisibilityConverter:
+        arguments:
+            $defaultVisibility: 'public'
+
+    KioraTech\SuluS3Bundle\Storage\GarageS3Adapter:
+        abstract: true
+
+    KioraTech\SuluS3Bundle\Storage\StreamingFlysystemStorage:
+        abstract: true
+
+    # Console command for cache cleanup
+    KioraTech\SuluS3Bundle\Command\CleanupCacheCommand:
+        arguments:
+            $storage: '@sulu_media.storage'
+        tags:
+            - { name: console.command }
