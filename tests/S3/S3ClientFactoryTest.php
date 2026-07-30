@@ -134,6 +134,31 @@ final class S3ClientFactoryTest extends TestCase
     }
 
     #[Test]
+    public function grantParametersAreRemovedAsWell(): void
+    {
+        // The adapter also filters them out of its forwarded options, but that
+        // constructor argument only exists from flysystem-aws-s3-v3 3.5 on.
+        // The middleware is what makes the guarantee version-independent.
+        $mock = new MockHandler();
+        $mock->append(new Result([]));
+        $client = $this->mockedClient($mock);
+        S3ClientFactory::appendAclStrippingMiddleware($client);
+
+        $client->putObject([
+            'Bucket' => 'media',
+            'Key' => 'photo.jpg',
+            'Body' => 'content',
+            'GrantRead' => 'uri="http://acs.amazonaws.com/groups/global/AllUsers"',
+            'GrantFullControl' => 'id="owner"',
+        ]);
+
+        $request = $mock->getLastRequest();
+        self::assertNotNull($request);
+        self::assertFalse($request->hasHeader('x-amz-grant-read'));
+        self::assertFalse($request->hasHeader('x-amz-grant-full-control'));
+    }
+
+    #[Test]
     public function withoutTheMiddlewareAnEmptyAclHeaderIsSent(): void
     {
         $mock = new MockHandler();

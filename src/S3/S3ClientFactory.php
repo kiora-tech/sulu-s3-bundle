@@ -30,6 +30,17 @@ final class S3ClientFactory
     public const ACL_MIDDLEWARE_NAME = 'sulu_s3.strip_acl';
 
     /**
+     * Command parameters a backend without ACL support rejects.
+     */
+    public const ACL_PARAMETERS = [
+        'ACL',
+        'GrantFullControl',
+        'GrantRead',
+        'GrantReadACP',
+        'GrantWriteACP',
+    ];
+
+    /**
      * @param array{
      *     endpoint: string,
      *     region: string,
@@ -74,20 +85,26 @@ final class S3ClientFactory
     }
 
     /**
-     * Remove the ACL parameter from every command sent to the backend.
+     * Remove every ACL parameter from the commands sent to the backend.
      *
      * Flysystem always forwards an ACL value derived from the visibility
      * converter. A no-ACL converter can only return an empty string, and the
      * AWS SDK serialises an empty string into an empty "x-amz-acl" header
      * rather than omitting it -- which S3 implementations without ACL support
-     * reject. Dropping the parameter entirely is the only way to make sure the
-     * header is never sent.
+     * reject. Dropping the parameters entirely is the only way to make sure the
+     * headers are never sent.
+     *
+     * This is the authoritative filter: it sits on the client, so it applies
+     * whichever adapter builds the command and whichever version of
+     * flysystem-aws-s3-v3 is installed.
      */
     public static function appendAclStrippingMiddleware(S3Client $client): void
     {
         $client->getHandlerList()->appendInit(
             Middleware::mapCommand(static function (CommandInterface $command): CommandInterface {
-                unset($command['ACL']);
+                foreach (self::ACL_PARAMETERS as $parameter) {
+                    unset($command[$parameter]);
+                }
 
                 return $command;
             }),

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace KioraTech\SuluS3Bundle\Storage;
 
 use Aws\S3\S3ClientInterface;
+use KioraTech\SuluS3Bundle\S3\S3ClientFactory;
 use League\Flysystem\AwsS3V3\AwsS3V3Adapter;
 use League\Flysystem\AwsS3V3\VisibilityConverter;
 use League\Flysystem\FileAttributes;
@@ -21,21 +22,10 @@ use League\MimeTypeDetection\MimeTypeDetector;
  * every ACL-related option out of the requests it forwards to S3.
  *
  * @see https://garagehq.deuxfleurs.fr/
- * @see \KioraTech\SuluS3Bundle\S3\S3ClientFactory
+ * @see S3ClientFactory
  */
 final class GarageS3Adapter extends AwsS3V3Adapter
 {
-    /**
-     * Request options that a backend without ACL support rejects.
-     */
-    private const ACL_OPTIONS = [
-        'ACL',
-        'GrantFullControl',
-        'GrantRead',
-        'GrantReadACP',
-        'GrantWriteACP',
-    ];
-
     private readonly string $defaultVisibility;
 
     /**
@@ -104,12 +94,19 @@ final class GarageS3Adapter extends AwsS3V3Adapter
     }
 
     /**
+     * The parent's forwarded options, minus every ACL-related one.
+     *
+     * This keeps the options from becoming request parameters in the first
+     * place. It complements -- but does not replace -- the client middleware,
+     * which is what actually guarantees the headers are never sent: this
+     * constructor argument only exists from flysystem-aws-s3-v3 3.5 onwards.
+     *
      * @return list<string>
      */
     private static function forwardedOptionsWithoutAcl(): array
     {
         return array_values(
-            array_diff(parent::AVAILABLE_OPTIONS, self::ACL_OPTIONS),
+            array_diff(parent::AVAILABLE_OPTIONS, S3ClientFactory::ACL_PARAMETERS),
         );
     }
 }

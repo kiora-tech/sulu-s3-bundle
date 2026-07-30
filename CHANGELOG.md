@@ -11,9 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **ACL headers are no longer sent at all.** `NoAclVisibilityConverter` returned
   an empty ACL string, which the AWS SDK serialises into an empty `x-amz-acl`
-  header instead of omitting it. A middleware now removes the `ACL` parameter
-  from every outgoing command, and `GarageS3Adapter` filters the grant options
-  out of the requests it forwards.
+  header instead of omitting it. A middleware now removes the ACL and grant
+  parameters from every outgoing command, and `GarageS3Adapter` also filters
+  them out of its forwarded options. The middleware sits on the client, so the
+  guarantee holds whichever version of `flysystem-aws-s3-v3` is installed.
 - **`setVisibility()` no longer issues `PutObjectAcl`.** The inherited
   implementation called an endpoint Garage answers with a 501, which could break
   media uploads.
@@ -67,6 +68,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Supported dependency ranges widened to Symfony 8, PHPUnit 12 and PHPStan 2.
 - `psr/log`, `symfony/console`, `symfony/http-kernel` and `symfony/yaml` are now
   explicit dependencies; they were used but only pulled in transitively.
+- `league/flysystem-aws-s3-v3` is required in `^3.5`: the adapter constructor
+  argument used to filter the forwarded options does not exist before that.
 - Documentation: the install command referenced a package name that does not
   exist (`kioroeya/sulu-s3-bundle`), and the cache cleanup section recommended a
   `find -delete` cron over the shipped command.
