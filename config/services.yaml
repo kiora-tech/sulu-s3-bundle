@@ -1,24 +1,18 @@
 services:
     _defaults:
-        autowire: true
-        autoconfigure: true
+        autowire: false
+        autoconfigure: false
+        public: false
 
-    # Storage components are registered via compiler passes
-    # This file provides service definitions for optional/utility services
+    # The storage adapter and the media storage itself are registered by the
+    # compiler passes, because their definitions depend on the environment being
+    # built. This file only declares the services that are always available.
 
-    KioraTech\SuluS3Bundle\Storage\NoAclVisibilityConverter:
-        arguments:
-            $defaultVisibility: 'public'
-
-    KioraTech\SuluS3Bundle\Storage\GarageS3Adapter:
-        abstract: true
-
-    KioraTech\SuluS3Bundle\Storage\StreamingFlysystemStorage:
-        abstract: true
-
-    # Console command for cache cleanup
+    # Console command for cache cleanup.
+    # The storage reference is optional so that the command -- and therefore the
+    # whole container -- still builds when SuluMediaBundle is not registered.
     KioraTech\SuluS3Bundle\Command\CleanupCacheCommand:
         arguments:
-            $storage: '@sulu_media.storage'
+            $storage: '@?sulu_media.storage'
         tags:
             - { name: console.command }
