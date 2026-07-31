@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace KioraTech\SuluS3Bundle\Tests\Storage;
 
+use KioraTech\SuluS3Bundle\Exception\InvalidConfigurationException;
 use KioraTech\SuluS3Bundle\Storage\NoAclVisibilityConverter;
 use League\Flysystem\Visibility;
 use PHPUnit\Framework\Attributes\CoversClass;
@@ -63,5 +64,16 @@ final class NoAclVisibilityConverterTest extends TestCase
         $converter = new NoAclVisibilityConverter();
 
         self::assertSame(Visibility::PUBLIC, $converter->getDefaultVisibility());
+    }
+
+    #[Test]
+    public function anUnsupportedVisibilityIsRejectedAtConstruction(): void
+    {
+        // "public-read" is a valid S3 ACL but not a Flysystem visibility;
+        // accepting it would silently report a visibility Flysystem cannot map.
+        $this->expectException(InvalidConfigurationException::class);
+        $this->expectExceptionMessage('public-read');
+
+        new NoAclVisibilityConverter('public-read');
     }
 }

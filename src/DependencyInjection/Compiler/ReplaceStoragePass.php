@@ -5,8 +5,11 @@ declare(strict_types=1);
 namespace KioraTech\SuluS3Bundle\DependencyInjection\Compiler;
 
 use KioraTech\SuluS3Bundle\Storage\StreamingFlysystemStorage;
+use Sulu\Bundle\MediaBundle\Media\Storage\FlysystemStorage;
 use Symfony\Component\DependencyInjection\Compiler\CompilerPassInterface;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
+use Symfony\Component\DependencyInjection\ContainerInterface;
+use Symfony\Component\DependencyInjection\Reference;
 
 /**
  * Replaces the Sulu FlysystemStorage with StreamingFlysystemStorage.
@@ -19,9 +22,14 @@ use Symfony\Component\DependencyInjection\ContainerBuilder;
  * - The bundle is enabled
  * - The current environment is in the configured S3 environments
  * - Streaming mode is enabled
+ * - The storage service exists and still is a plain Sulu FlysystemStorage
  */
 final class ReplaceStoragePass implements CompilerPassInterface
 {
+    use ReadsBundleConfiguration;
+
+    public const STORAGE_SERVICE = 'sulu_media.storage';
+
     public function process(ContainerBuilder $container): void
     {
         if (!$this->shouldReplaceStorage($container)) {
@@ -36,34 +44,9 @@ final class ReplaceStoragePass implements CompilerPassInterface
      */
     private function shouldReplaceStorage(ContainerBuilder $container): bool
     {
-        // Check if bundle is enabled
-        if (!$container->hasParameter('sulu_s3.enabled')) {
-            return false;
-        }
-
-        if (!(bool) $container->getParameter('sulu_s3.enabled')) {
-            return false;
-        }
-
-        // Check if streaming is enabled
-        if (!$container->hasParameter('sulu_s3.streaming.enabled')) {
-            return false;
-        }
-
-        if (!(bool) $container->getParameter('sulu_s3.streaming.enabled')) {
-            return false;
-        }
-
-        // Check if current environment is in the S3 environments list
-        /** @var string $currentEnv */
-        $currentEnv = $container->getParameter('kernel.environment');
-
-        /** @var array<int, string> $s3Environments */
-        $s3Environments = $container->hasParameter('sulu_s3.environments')
-            ? $container->getParameter('sulu_s3.environments')
-            : ['prod', 'stage'];
-
-        return \in_array($currentEnv, $s3Environments, true);
+        return $this->isBundleEnabled($container)
+            && $this->isStreamingEnabled($container)
+            && $this->shouldUseS3($container);
     }
 
     /**
@@ -71,29 +54,45 @@ final class ReplaceStoragePass implements CompilerPassInterface
      */
     private function replaceStorageDefinition(ContainerBuilder $container): void
     {
-        if (!$container->hasDefinition('sulu_media.storage')) {
+        if (!$container->hasDefinition(self::STORAGE_SERVICE)) {
             return;
         }
 
-        $storageDefinition = $container->getDefinition('sulu_media.storage');
+        $storageDefinition = $container->getDefinition(self::STORAGE_SERVICE);
+        $currentClass = $storageDefinition->getClass();
+
+        // Another bundle -- or the application itself -- already swapped the
+        // storage. Overwriting it here would silently discard that decision.
+        if ($currentClass !== null
+            && $currentClass !== FlysystemStorage::class
+            && !is_subclass_of($currentClass, FlysystemStorage::class)
+        ) {
+            return;
+        }
+
+        if ($currentClass === StreamingFlysystemStorage::class) {
+            return;
+        }
+
         $storageDefinition->setClass(StreamingFlysystemStorage::class);
 
-        // Get streaming configuration
-        /** @var string|null $tempDir */
-        $tempDir = $container->hasParameter('sulu_s3.streaming.temp_dir')
-            ? $container->getParameter('sulu_s3.streaming.temp_dir')
-            : null;
-
-        /** @var int $cacheTtl */
-        $cacheTtl = $container->hasParameter('sulu_s3.streaming.cache_ttl')
-            ? (int) $container->getParameter('sulu_s3.streaming.cache_ttl')
-            : 3600;
-
-        // Add additional arguments for streaming configuration
         $arguments = $storageDefinition->getArguments();
-        $arguments['$tempDir'] = $tempDir;
-        $arguments['$cacheTtl'] = $cacheTtl;
+        $arguments['$tempDir'] = $this->getStringParameter($container, 'sulu_s3.streaming.temp_dir', null);
+        $arguments['$cacheTtl'] = $this->getIntParameter($container, 'sulu_s3.streaming.cache_ttl', 3600);
+        $arguments['$dirPermissions'] = $this->getIntParameter($container, 'sulu_s3.streaming.dir_permissions', 0o700);
+        $arguments['$filePermissions'] = $this->getIntParameter($container, 'sulu_s3.streaming.file_permissions', 0o600);
+
+        // Resolved to null when no logger is registered, so the bundle stays
+        // usable in a bare container.
+        $arguments['$logger'] = new Reference(
+            'logger',
+            ContainerInterface::NULL_ON_INVALID_REFERENCE,
+        );
 
         $storageDefinition->setArguments($arguments);
+
+        // Routes the storage logs to their own channel when Monolog is
+        // installed; ignored otherwise.
+        $storageDefinition->addTag('monolog.logger', ['channel' => 'sulu_s3']);
     }
 }

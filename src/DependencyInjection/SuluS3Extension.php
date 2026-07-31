@@ -13,44 +13,58 @@ use Symfony\Component\DependencyInjection\Loader\YamlFileLoader;
  * Extension for Sulu S3 Bundle.
  *
  * Loads configuration and registers services for S3 storage integration.
+ *
+ * Every option is exposed as a container parameter so the compiler passes can
+ * read them back: they run after all extensions have been loaded, and cannot
+ * access the processed configuration otherwise.
+ *
+ * @phpstan-import-type BundleConfig from Configuration
  */
 final class SuluS3Extension extends Extension
 {
+    public const ALIAS = 'sulu_s3';
+
+    /**
+     * Parameter holding the whole "s3" section, consumed by S3ClientFactory.
+     */
+    public const S3_PARAMETER = 'sulu_s3.s3';
+
     public function load(array $configs, ContainerBuilder $container): void
     {
         $configuration = new Configuration();
+
+        /** @var BundleConfig $config */
         $config = $this->processConfiguration($configuration, $configs);
 
-        // Store configuration as container parameters
         $container->setParameter('sulu_s3.enabled', $config['enabled']);
         $container->setParameter('sulu_s3.environments', $config['environments']);
+        $container->setParameter('sulu_s3.adapter_service', $config['adapter_service']);
 
-        // S3 configuration
-        $container->setParameter('sulu_s3.s3.endpoint', $config['s3']['endpoint']);
-        $container->setParameter('sulu_s3.s3.bucket', $config['s3']['bucket']);
-        $container->setParameter('sulu_s3.s3.region', $config['s3']['region']);
-        $container->setParameter('sulu_s3.s3.access_key', $config['s3']['access_key']);
-        $container->setParameter('sulu_s3.s3.secret_key', $config['s3']['secret_key']);
-        $container->setParameter('sulu_s3.s3.use_path_style_endpoint', $config['s3']['use_path_style_endpoint']);
-        $container->setParameter('sulu_s3.s3.prefix', $config['s3']['prefix']);
-        $container->setParameter('sulu_s3.s3.version', $config['s3']['version']);
+        // Whole S3 section, forwarded as-is to the client factory. Keeping it
+        // in one parameter means adding an option does not require touching
+        // the compiler pass.
+        $container->setParameter(self::S3_PARAMETER, $config['s3']);
 
-        // Streaming configuration
-        $container->setParameter('sulu_s3.streaming.enabled', $config['streaming']['enabled']);
-        $container->setParameter('sulu_s3.streaming.temp_dir', $config['streaming']['temp_dir']);
-        $container->setParameter('sulu_s3.streaming.cache_ttl', $config['streaming']['cache_ttl']);
+        // Individual parameters kept for introspection (bin/console debug:container --parameters)
+        // and for applications that want to reuse a single value.
+        foreach ($config['s3'] as $key => $value) {
+            $container->setParameter('sulu_s3.s3.'.$key, $value);
+        }
 
-        // Fallback configuration
-        $container->setParameter('sulu_s3.fallback.enabled', $config['fallback']['enabled']);
-        $container->setParameter('sulu_s3.fallback.path', $config['fallback']['path']);
+        foreach ($config['streaming'] as $key => $value) {
+            $container->setParameter('sulu_s3.streaming.'.$key, $value);
+        }
 
-        // Load services
-        $loader = new YamlFileLoader($container, new FileLocator(__DIR__ . '/../../config'));
+        foreach ($config['fallback'] as $key => $value) {
+            $container->setParameter('sulu_s3.fallback.'.$key, $value);
+        }
+
+        $loader = new YamlFileLoader($container, new FileLocator(__DIR__.'/../../config'));
         $loader->load('services.yaml');
     }
 
     public function getAlias(): string
     {
-        return 'sulu_s3';
+        return self::ALIAS;
     }
 }

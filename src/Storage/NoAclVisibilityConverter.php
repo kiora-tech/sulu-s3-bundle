@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace KioraTech\SuluS3Bundle\Storage;
 
+use KioraTech\SuluS3Bundle\Exception\InvalidConfigurationException;
 use League\Flysystem\AwsS3V3\VisibilityConverter;
 use League\Flysystem\Visibility;
 
@@ -15,18 +16,32 @@ use League\Flysystem\Visibility;
  *
  * All files are treated with the configured default visibility
  * (typically public for media files that need to be served).
+ *
+ * Returning an empty ACL is not enough on its own: the AWS SDK serialises it
+ * into an empty "x-amz-acl" header. The bundle also installs an ACL-stripping
+ * middleware on the S3 client so that no ACL header is ever sent.
+ *
+ * @see \KioraTech\SuluS3Bundle\S3\S3ClientFactory::appendAclStrippingMiddleware()
  */
 final class NoAclVisibilityConverter implements VisibilityConverter
 {
-    public function __construct(
-        private readonly string $defaultVisibility = Visibility::PUBLIC,
-    ) {
+    private const SUPPORTED_VISIBILITIES = [Visibility::PUBLIC, Visibility::PRIVATE];
+
+    private readonly string $defaultVisibility;
+
+    public function __construct(string $defaultVisibility = Visibility::PUBLIC)
+    {
+        if (!\in_array($defaultVisibility, self::SUPPORTED_VISIBILITIES, true)) {
+            throw InvalidConfigurationException::unknownVisibility($defaultVisibility);
+        }
+
+        $this->defaultVisibility = $defaultVisibility;
     }
 
     /**
      * Convert visibility to ACL string.
      *
-     * Returns empty string to not set any ACL.
+     * Returns an empty string to not set any ACL.
      * The storage will use bucket default permissions.
      */
     public function visibilityToAcl(string $visibility): string

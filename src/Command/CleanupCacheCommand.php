@@ -19,6 +19,7 @@ use Symfony\Component\Console\Style\SymfonyStyle;
  * Usage:
  *   bin/console sulu:s3:cleanup-cache
  *   bin/console sulu:s3:cleanup-cache --dry-run
+ *   bin/console sulu:s3:cleanup-cache --ttl=86400
  */
 #[AsCommand(
     name: 'sulu:s3:cleanup-cache',
@@ -27,7 +28,7 @@ use Symfony\Component\Console\Style\SymfonyStyle;
 final class CleanupCacheCommand extends Command
 {
     public function __construct(
-        private readonly StorageInterface $storage,
+        private readonly ?StorageInterface $storage = null,
     ) {
         parent::__construct();
     }
@@ -40,6 +41,12 @@ final class CleanupCacheCommand extends Command
                 'd',
                 InputOption::VALUE_NONE,
                 'Show what would be deleted without actually deleting',
+            )
+            ->addOption(
+                'ttl',
+                null,
+                InputOption::VALUE_REQUIRED,
+                'Delete files older than this many seconds, instead of the configured TTL',
             );
     }
 
@@ -53,51 +60,75 @@ final class CleanupCacheCommand extends Command
             return Command::SUCCESS;
         }
 
-        $dryRun = (bool) $input->getOption('dry-run');
-        $tempDir = $this->storage->getTempDir();
-        $cacheTtl = $this->storage->getCacheTtl();
+        $ttl = $this->resolveTtl($input, $io);
+
+        if ($ttl === null) {
+            return Command::INVALID;
+        }
 
         $io->title('S3 Media Cache Cleanup');
-        $io->text([
-            \sprintf('Cache directory: %s', $tempDir),
-            \sprintf('Cache TTL: %d seconds', $cacheTtl),
-        ]);
+        $io->definitionList(
+            ['Cache directory' => $this->storage->getTempDir()],
+            ['TTL' => \sprintf('%d seconds', $ttl)],
+        );
 
-        if ($dryRun) {
+        if ($input->getOption('dry-run')) {
             $io->note('Dry run mode - no files will be deleted');
-            $count = $this->countExpiredFiles($tempDir, $cacheTtl);
-            $io->success(\sprintf('Would delete %d expired cache files.', $count));
-        } else {
-            $deleted = $this->storage->cleanupCache();
-            $io->success(\sprintf('Deleted %d expired cache files.', $deleted));
+            $result = $this->storage->inspectCache($ttl);
+
+            $io->success(\sprintf(
+                'Would delete %d expired cache files (%s).',
+                $result['files'],
+                self::formatBytes($result['bytes']),
+            ));
+
+            return Command::SUCCESS;
         }
+
+        $result = $this->storage->cleanupCache($ttl);
+
+        $io->success(\sprintf(
+            'Deleted %d expired cache files (%s reclaimed).',
+            $result['files'],
+            self::formatBytes($result['bytes']),
+        ));
 
         return Command::SUCCESS;
     }
 
     /**
-     * Count expired files without deleting them.
+     * @return int|null The TTL to apply, or null when the input is invalid
      */
-    private function countExpiredFiles(string $tempDir, int $cacheTtl): int
+    private function resolveTtl(InputInterface $input, SymfonyStyle $io): ?int
     {
-        if (!\is_dir($tempDir)) {
-            return 0;
+        $ttl = $input->getOption('ttl');
+
+        if ($ttl === null) {
+            return $this->storage instanceof StreamingFlysystemStorage
+                ? $this->storage->getCacheTtl()
+                : 0;
         }
 
-        $count = 0;
-        $now = \time();
+        if (!\is_string($ttl) || !ctype_digit($ttl)) {
+            $io->error('The --ttl option expects a positive number of seconds.');
 
-        $iterator = new \DirectoryIterator($tempDir);
-        foreach ($iterator as $file) {
-            if ($file->isDot() || !$file->isFile()) {
-                continue;
-            }
-
-            if (($now - $file->getMTime()) > $cacheTtl) {
-                ++$count;
-            }
+            return null;
         }
 
-        return $count;
+        return (int) $ttl;
+    }
+
+    private static function formatBytes(int $bytes): string
+    {
+        $units = ['B', 'KiB', 'MiB', 'GiB', 'TiB'];
+        $value = (float) $bytes;
+        $unit = 0;
+
+        while ($value >= 1024 && $unit < \count($units) - 1) {
+            $value /= 1024;
+            ++$unit;
+        }
+
+        return \sprintf('%s %s', round($value, $unit === 0 ? 0 : 1), $units[$unit]);
     }
 }

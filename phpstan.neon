@@ -1,8 +1,16 @@
+includes:
+    - vendor/phpstan/phpstan-phpunit/extension.neon
+    - vendor/phpstan/phpstan-phpunit/rules.neon
+
 parameters:
     level: 9
     paths:
         - src
-    ignoreErrors:
-        # Sulu internal types are not always well-typed
-        - '#Method .+::getFilePath\(\) invoked with 1 parameter, 0 required\.#'
+        - tests
     treatPhpDocTypesAsCertain: false
+    ignoreErrors:
+        # The parent signature is nullable and must stay so, even though this
+        # implementation always returns an extension.
+        -
+            message: '#^Method KioraTech\\SuluS3Bundle\\SuluS3Bundle::getContainerExtension\(\) never returns null so it can be removed from the return type\.$#'
+            path: src/SuluS3Bundle.php

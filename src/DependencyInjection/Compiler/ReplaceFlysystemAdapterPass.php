@@ -5,146 +5,133 @@ declare(strict_types=1);
 namespace KioraTech\SuluS3Bundle\DependencyInjection\Compiler;
 
 use Aws\S3\S3Client;
+use KioraTech\SuluS3Bundle\Exception\InvalidConfigurationException;
+use KioraTech\SuluS3Bundle\S3\S3ClientFactory;
 use KioraTech\SuluS3Bundle\Storage\GarageS3Adapter;
 use KioraTech\SuluS3Bundle\Storage\NoAclVisibilityConverter;
 use League\Flysystem\Local\LocalFilesystemAdapter;
+use League\Flysystem\Visibility;
 use Symfony\Component\DependencyInjection\Compiler\CompilerPassInterface;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
 use Symfony\Component\DependencyInjection\Definition;
 use Symfony\Component\DependencyInjection\Reference;
 
 /**
- * Creates the flysystem adapter service for Sulu media storage.
+ * Replaces the Flysystem adapter service used by Sulu media storage.
  *
  * Based on the configuration and environment:
- * - In configured environments with S3: Uses GarageS3Adapter with NoAclVisibilityConverter
- * - Otherwise: Uses LocalFilesystemAdapter as fallback (if enabled)
+ * - In configured environments: GarageS3Adapter with NoAclVisibilityConverter
+ * - Otherwise: LocalFilesystemAdapter as fallback (if enabled)
  *
- * This compiler pass runs after the container is built to replace the default
- * Flysystem adapter with our custom S3-compatible adapter that works with Garage.
+ * The pass runs with a positive priority so the replacement happens before
+ * Sulu's own FlysystemCompilerPass, which inspects the adapter definition to
+ * decide whether media are stored locally.
  */
 final class ReplaceFlysystemAdapterPass implements CompilerPassInterface
 {
+    use ReadsBundleConfiguration;
+
+    public const S3_CLIENT_SERVICE = 'sulu_s3.s3_client';
+    public const VISIBILITY_CONVERTER_SERVICE = 'sulu_s3.visibility_converter';
+
     public function process(ContainerBuilder $container): void
     {
-        // Check if bundle is enabled
-        if (!$this->isEnabled($container)) {
+        if (!$this->isBundleEnabled($container)) {
             return;
         }
 
-        $currentEnv = $this->getCurrentEnvironment($container);
-        $s3Environments = $this->getS3Environments($container);
-        $shouldUseS3 = \in_array($currentEnv, $s3Environments, true);
+        $adapterServiceId = $this->getAdapterServiceId($container);
 
-        if ($shouldUseS3) {
-            $this->configureS3Adapter($container);
-        } elseif ($this->isFallbackEnabled($container)) {
-            $this->configureFallbackAdapter($container);
+        if ($this->shouldUseS3($container)) {
+            $this->assertAdapterServiceExists($container, $adapterServiceId);
+            $this->configureS3Adapter($container, $adapterServiceId);
+
+            return;
+        }
+
+        if ($this->isFallbackEnabled($container)) {
+            $this->configureFallbackAdapter($container, $adapterServiceId);
         }
     }
 
     /**
-     * Check if the bundle is enabled.
-     */
-    private function isEnabled(ContainerBuilder $container): bool
-    {
-        if (!$container->hasParameter('sulu_s3.enabled')) {
-            return false;
-        }
-
-        return (bool) $container->getParameter('sulu_s3.enabled');
-    }
-
-    /**
-     * Get the current Symfony environment.
-     */
-    private function getCurrentEnvironment(ContainerBuilder $container): string
-    {
-        /** @var string $env */
-        $env = $container->getParameter('kernel.environment');
-
-        return $env;
-    }
-
-    /**
-     * Get the list of environments where S3 should be used.
+     * Fail loudly rather than registering an adapter nobody consumes.
      *
-     * @return array<int, string>
+     * A typo in "adapter_service", or a SuluMediaBundle configured with a
+     * different flysystem_service, would otherwise leave the application
+     * silently writing media to the local disk in production.
      */
-    private function getS3Environments(ContainerBuilder $container): array
+    private function assertAdapterServiceExists(ContainerBuilder $container, string $adapterServiceId): void
     {
-        if (!$container->hasParameter('sulu_s3.environments')) {
-            return ['prod', 'stage'];
+        if ($container->hasDefinition($adapterServiceId) || $container->hasAlias($adapterServiceId)) {
+            return;
         }
 
-        /** @var array<int, string> $environments */
-        $environments = $container->getParameter('sulu_s3.environments');
-
-        return $environments;
-    }
-
-    /**
-     * Check if fallback to local storage is enabled.
-     */
-    private function isFallbackEnabled(ContainerBuilder $container): bool
-    {
-        if (!$container->hasParameter('sulu_s3.fallback.enabled')) {
-            return true;
-        }
-
-        return (bool) $container->getParameter('sulu_s3.fallback.enabled');
+        throw InvalidConfigurationException::missingAdapterService($adapterServiceId);
     }
 
     /**
      * Configure the S3 adapter for Garage-compatible storage.
      */
-    private function configureS3Adapter(ContainerBuilder $container): void
+    private function configureS3Adapter(ContainerBuilder $container, string $adapterServiceId): void
     {
-        // Create S3 client definition
-        $s3ClientDefinition = new Definition(S3Client::class);
-        $s3ClientDefinition->setArguments([
-            [
-                'version' => $container->getParameter('sulu_s3.s3.version'),
-                'region' => $container->getParameter('sulu_s3.s3.region'),
-                'endpoint' => $container->getParameter('sulu_s3.s3.endpoint'),
-                'use_path_style_endpoint' => $container->getParameter('sulu_s3.s3.use_path_style_endpoint'),
-                'credentials' => [
-                    'key' => $container->getParameter('sulu_s3.s3.access_key'),
-                    'secret' => $container->getParameter('sulu_s3.s3.secret_key'),
-                ],
-            ],
-        ]);
-        $container->setDefinition('sulu_s3.s3_client', $s3ClientDefinition);
+        $s3Config = $this->getS3Configuration($container);
 
-        // Create visibility converter definition
-        $visibilityConverterDefinition = new Definition(NoAclVisibilityConverter::class);
-        $container->setDefinition('sulu_s3.visibility_converter', $visibilityConverterDefinition);
+        // The client is built by a factory so that credentials are validated
+        // and timeouts applied at instantiation time, not scattered here.
+        $clientDefinition = (new Definition(S3Client::class))
+            ->setFactory([S3ClientFactory::class, 'create'])
+            ->setArguments([$s3Config]);
 
-        // Create Garage S3 adapter definition
-        $adapterDefinition = new Definition(GarageS3Adapter::class);
-        $adapterDefinition->setArguments([
-            '$client' => new Reference('sulu_s3.s3_client'),
-            '$bucket' => $container->getParameter('sulu_s3.s3.bucket'),
-            '$prefix' => $container->getParameter('sulu_s3.s3.prefix'),
-            '$visibility' => new Reference('sulu_s3.visibility_converter'),
-        ]);
+        $container->setDefinition(self::S3_CLIENT_SERVICE, $clientDefinition);
 
-        $container->setDefinition('flysystem.adapter.default.storage', $adapterDefinition);
+        $defaultVisibility = $s3Config['default_visibility'] ?? Visibility::PUBLIC;
+
+        $visibilityDefinition = (new Definition(NoAclVisibilityConverter::class))
+            ->setArguments(['$defaultVisibility' => $defaultVisibility]);
+
+        $container->setDefinition(self::VISIBILITY_CONVERTER_SERVICE, $visibilityDefinition);
+
+        $adapterDefinition = (new Definition(GarageS3Adapter::class))
+            ->setArguments([
+                '$client' => new Reference(self::S3_CLIENT_SERVICE),
+                '$bucket' => $s3Config['bucket'] ?? '',
+                '$prefix' => $s3Config['prefix'] ?? '',
+                '$visibility' => new Reference(self::VISIBILITY_CONVERTER_SERVICE),
+                '$defaultVisibility' => $defaultVisibility,
+            ]);
+
+        // An application fetching the adapter from the container -- or a bundle
+        // tagging it -- must keep working across the replacement.
+        if ($container->hasDefinition($adapterServiceId)) {
+            $replaced = $container->getDefinition($adapterServiceId);
+            $adapterDefinition->setPublic($replaced->isPublic());
+            $adapterDefinition->setTags($replaced->getTags());
+        }
+
+        $container->setDefinition($adapterServiceId, $adapterDefinition);
     }
 
     /**
      * Configure the fallback local adapter.
      */
-    private function configureFallbackAdapter(ContainerBuilder $container): void
+    private function configureFallbackAdapter(ContainerBuilder $container, string $adapterServiceId): void
     {
-        /** @var string $fallbackPath */
-        $fallbackPath = $container->getParameter('sulu_s3.fallback.path');
+        // Leave an existing adapter alone: outside of the S3 environments the
+        // application may legitimately define its own storage.
+        if ($container->hasDefinition($adapterServiceId) || $container->hasAlias($adapterServiceId)) {
+            return;
+        }
 
-        $adapterDefinition = new Definition(LocalFilesystemAdapter::class);
-        $adapterDefinition->setArguments([
-            '$location' => $fallbackPath,
-        ]);
+        $fallbackPath = $this->getStringParameter($container, 'sulu_s3.fallback.path', null);
 
-        $container->setDefinition('flysystem.adapter.default.storage', $adapterDefinition);
+        if ($fallbackPath === null || $fallbackPath === '') {
+            return;
+        }
+
+        $adapterDefinition = (new Definition(LocalFilesystemAdapter::class))
+            ->setArguments(['$location' => $fallbackPath]);
+
+        $container->setDefinition($adapterServiceId, $adapterDefinition);
     }
 }
