@@ -121,12 +121,12 @@ final class S3ClientFactoryTest extends TestCase
 
         // An empty ACL is exactly what a no-ACL visibility converter produces;
         // without the middleware the SDK turns it into an empty x-amz-acl header.
-        $client->putObject([
+        $client->execute($client->getCommand('PutObject', [
             'Bucket' => 'media',
             'Key' => 'photo.jpg',
             'Body' => 'content',
             'ACL' => '',
-        ]);
+        ]));
 
         $request = $mock->getLastRequest();
         self::assertNotNull($request);
@@ -165,12 +165,12 @@ final class S3ClientFactoryTest extends TestCase
         $mock->append(new Result([]));
         $client = $this->mockedClient($mock);
 
-        $client->putObject([
+        $client->execute($client->getCommand('PutObject', [
             'Bucket' => 'media',
             'Key' => 'photo.jpg',
             'Body' => 'content',
             'ACL' => '',
-        ]);
+        ]));
 
         $request = $mock->getLastRequest();
         self::assertNotNull($request);
